@@ -1,0 +1,39 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_30-7e453c8ed0445bd823abcd908dba29e2cf1882d7",
+  "solcVersion": "0.8.30",
+  "solcLongVersion": "0.8.30+commit.73712a01",
+  "userSourceNameMap": {
+    "contracts/LiskGarden.sol": "project/contracts/LiskGarden.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "prague",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode",
+            "evm.deployedBytecode",
+            "evm.methodIdentifiers",
+            "metadata"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/LiskGarden.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.30;\n\n\ncontract LiskGarden {\n    enum GrowthStage { SEED, SPROUT, GROWING, BLOOMING }\n\n    struct Plant {\n        uint256 id;\n        address owner;\n        GrowthStage growthStage;\n        uint256 plantedDate;\n        uint256 lastWatered;\n        uint8 waterLevel;\n        bool exists;\n        bool isDead;\n    }\n\n    Plant public myPlant;\n\n    mapping(uint256 => Plant) public plants;\n    mapping(address => uint256[]) public userPlants;\n\n    uint256 public plantCounter;\n    address public owner;\n\n    uint256 public constant PLANT_PRICE = 0.001 ether;\n    uint256 public constant HARVEST_REWARD = 0.003 ether;\n\n    uint256 public constant STAGE_DURATION = 1 minutes;\n    uint256 public constant WATER_DEPlESION = 30 seconds;\n\n    uint8 public constant WATER_DEPLETION_RATE = 2;\n\n    event PlantSeeded(address indexed owner, uint256 indexed plantId);\n    event PlantWatered(uint256 indexed plantId, uint8 newWaterLevel);\n    event PlantHarvested(uint256 indexed plantId, address indexed owner, uint256 reward);\n    event StageAdvanced(uint256 indexed plantId, GrowthStage newStage);\n    event PlantDied(uint256 indexed plantId);\n\n    constructor() {\n        owner = msg.sender;\n    }\n\n    modifier checkBalance() {\n        require(msg.value == PLANT_PRICE, \"Isufficient Balance\");\n        _;\n    } \n\n    modifier ownerChecking() {\n         require(msg.sender == owner, \"Not your plant buddy!\");\n        _;\n    }\n\n    modifier checkPlantExist(uint256 plantId) {\n        Plant memory plant = plants[plantId];\n        require(plant.exists, \"Plant doesn't exist!\");\n        _;\n    }\n\n    modifier checkPlantAliveStatus(uint256 plantId) {\n        Plant memory plant = plants[plantId];\n        require(!plant.isDead, \"Plant already dead\");\n        _;\n    }\n\n    function plantSeed() external payable checkBalance returns(uint256) {\n        plantCounter++;\n\n        uint256 plantId = plantCounter;\n\n        myPlant = Plant({\n            id: plantId,\n            owner: msg.sender,\n            waterLevel: 100,\n            growthStage: GrowthStage.SEED,\n            plantedDate: block.timestamp,\n            lastWatered: block.timestamp,\n            exists: true,\n            isDead: true\n        });\n\n        plants[plantCounter] = myPlant;\n        userPlants[msg.sender].push(plantId);\n\n        emit PlantSeeded(msg.sender, plantId);\n\n        return plantId;\n    }\n\n    function calculateWaterLevel(uint256 plantId) public view returns (uint8) {\n        Plant memory plant = plants[plantId];\n\n        if(!plant.exists || plant.isDead) {\n            return 0;\n        }\n\n        uint256 timeSinceWatered = block.timestamp - plant.lastWatered;\n        uint256 depletionIntervals = timeSinceWatered / WATER_DEPlESION;\n        uint256 waterLost = depletionIntervals * WATER_DEPLETION_RATE;\n        \n        if(waterLost >= plant.waterLevel) {\n            return 0;\n        }\n\n        uint256 result = plant.waterLevel - waterLost;\n\n        return uint8(result);\n    }\n\n    function updateWaterLevel(uint256 plantId) internal {\n        Plant memory plant = plants[plantId];\n        \n        uint8 currentWater = calculateWaterLevel(plantId);\n\n        plant.waterLevel = currentWater;\n\n        if (currentWater == 0 && !plant.isDead){\n            plant.isDead = true;\n            emit PlantDied(plantId);\n        }\n    }\n\n    function waterPlant(uint256 plantId) external ownerChecking {\n        Plant storage plant = plants[plantId];\n        \n        updateWaterLevel(plantId);\n        plant.waterLevel = 100;\n        plant.lastWatered = block.timestamp;\n\n        emit PlantWatered(plantId, 100);\n\n        updatePlantStage(plantId);\n    }\n\n    function updatePlantStage(uint256 plantId) public ownerChecking checkPlantExist(plantId) {\n        Plant storage plant = plants[plantId];\n\n        // require(plant.exists, \"Plant doesn't exist!\");\n\n        updateWaterLevel(plantId);\n        \n        if(plant.isDead){\n            return;\n        }\n\n        uint256 timeSincePlanted = block.timestamp - plant.plantedDate;\n        GrowthStage oldStage = plant.growthStage;\n\n        if(timeSincePlanted >= STAGE_DURATION * 3){\n            plant.growthStage = GrowthStage.BLOOMING;\n        } else if(timeSincePlanted >= STAGE_DURATION * 2){\n            plant.growthStage = GrowthStage.GROWING;\n        } else if(timeSincePlanted >= STAGE_DURATION) {\n            plant.growthStage = GrowthStage.SPROUT;\n        } \n        \n        if(plant.growthStage != oldStage) {\n            emit StageAdvanced(plantId, plant.growthStage);\n        }\n    }\n\n    function harvestPlant(uint256 plantId) external checkPlantExist(plantId) ownerChecking checkPlantAliveStatus(plantId) {\n        Plant memory plant = plants[plantId];\n\n        updatePlantStage(plantId);\n        require(plant.growthStage == GrowthStage.BLOOMING);\n\n        plant.exists = false;\n        emit PlantHarvested(plantId, owner, HARVEST_REWARD);\n\n        (bool success, ) = msg.sender.call{value: HARVEST_REWARD}(\"\");\n        require(success, \"transfer failed\");\n    }\n\n    function getPlant(uint256 plantId) external view returns (Plant memory) {\n        Plant memory plant = plants[plantId];\n        plant.waterLevel = calculateWaterLevel(plantId);\n        return plant;\n    }\n\n    function getUserPlants(address user) external view returns (uint256[] memory) {\n        return userPlants[user];\n    }\n\n    function withdraw() external {\n        require(msg.sender == owner, \"Bukan owner\");\n        (bool success, ) = owner.call{value: address(this).balance}(\"\");\n        require(success, \"Transfer gagal\");\n    }\n\n    receive() external payable {}\n}"
+      }
+    }
+  }
+}
